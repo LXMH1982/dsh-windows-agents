@@ -1,7 +1,6 @@
 {
   "meta": {
-    "title": "Personalization",
-    "description": "Edits the user-global AGENTS.md that every session loads before its project instructions.",
-    "detail": "docs/DETAIL.md"
+    "title": "Subagent roster",
+    "description": "Six named subagent roles — code reviewer, debugger, frontend developer, LLM architect, research analyst, security auditor — plus one whitelisted delegation tool `agent`. Pick a role with agent_preset. Requires the agent preset registry and the in-process spawn backend."
   }
 }

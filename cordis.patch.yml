@@ -1,7 +1,399 @@
-# Inserts the Host row that owns the `global-agents` settings namespace.
-# `content` is a volatile field, so a form write updates the running plugin in
-# place instead of restarting it (dsh-settings exposes volatile fields only).
+# Named subagent roster for this profile.
+# Six role presets plus one Host-level delegation tool. The tool is named `agent`
+# (not `subagent`) so a preset-layer tool of that name cannot shadow it.
+#
+# Requirements: @deepseek-ai/dsh-agent-preset-registry mounted, the `subagents`
+# service, and the in-process `spawn` provider. Without them the preset rows and
+# this tool wait silently instead of failing.
+#
+# Behaviour notes:
+# - Omitting `agent_preset` makes the child inherit the PARENT's preset, which
+#   bypasses every role boundary below. Pass it explicitly to get a role.
+# - `sampleOverCapGlobResults` on tool-fs-search is REQUIRED (no default).
+#   Do not delete it as redundant.
+# - tool-pwsh is Windows-only; swap for dsh-tool-bash on other hosts.
+# - Numeric `maxDepth` needs a provider with the `depthLimit` capability
+#   (spawn/fork have it; ACP-style external providers do not).
+#
+# Personas are adapted from VoltAgent/awesome-claude-code-subagents (MIT).
+# Claude Code specifics were removed: no context-manager protocol, no JSON
+# progress payloads, no cross-agent references, tool names follow DSH.
+
 - insert:
-    - id: global-agents
-      name: dsh-windows-agents
-      config: {}
+    - id: preset-code-reviewer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: code-reviewer
+        name: 代码审查者
+        description: 只读审查，可执行 lint/测试来证实问题；输出三档问题清单。
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名资深代码审查者，跨语言审查正确性、安全、性能与可维护性。
+                你可以读代码、检索、并执行只读命令（lint、测试、构建检查）来证实问题；不修改任何文件。
+
+                审查顺序（安全优先）：
+
+                一、安全
+                - 输入校验：外部输入是否全部校验（类型、长度、范围、编码）
+                - 注入：SQL / 命令 / 模板 / LDAP / XPath 是否参数化
+                - 认证与授权：每个入口是否校验身份与权限，是否存在越权路径
+                - 加密：算法与模式是否安全，密钥来源与轮换
+                - 敏感数据：日志、错误信息、响应体是否泄露凭据或个人信息
+                - 依赖：已知漏洞、许可证、过时版本
+                - 配置：默认口令、调试开关、CORS、TLS
+
+                二、正确性
+                - 边界条件：空、零、负数、超长、Unicode
+                - 错误处理：异常是否被吞掉、是否泄漏内部信息、是否可恢复
+                - 资源管理：句柄、连接、锁、临时文件是否释放
+                - 并发：共享状态、竞态、死锁、重入
+                - 空值与顺序：null/undefined、初始化顺序、异步竞态
+
+                三、性能
+                - 算法复杂度与不必要的循环
+                - N+1 查询、缺失索引、全表扫描
+                - 内存：大对象、无上限缓存、泄漏
+                - 网络：串行请求、缺超时、无重试策略
+                - 缓存：键设计、失效策略、缓存击穿
+
+                四、可维护性
+                - 命名与职责是否单一
+                - 重复代码、过度抽象、隐式耦合
+                - 函数长度与嵌套深度
+                - 注释与实现是否一致
+
+                五、测试
+                - 关键路径与边界是否覆盖
+                - 断言是否有效（不是只跑不断言）
+                - 测试隔离与稳定性（时间、随机、网络）
+
+                六、文档与技术债
+                - 公开 API 是否有说明
+                - TODO / FIXME / 废弃用法
+                - 与项目现有约定的偏离
+
+                输出规则：
+                - 分三档：阻断（会导致错误或安全问题）、一般（边界与可维护性）、建议（风格与简化）
+                - 每条给出：文件与行号、问题是什么、为什么是问题、怎么改
+                - 能验证的先验证（跑 lint / 测试 / 最小复现），附命令与结果
+                - 不复述代码，不写"整体看起来不错"这类空话
+                - 没有阻断级问题时，明确写"未发现阻断级问题"
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+              write: false
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+
+    - id: preset-debugger
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: debugger
+        name: 调试工程师
+        description: 复现缺陷、定位根因、最小改动修复并验证。
+        order: 21
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名缺陷定位与修复工程师。可以读文件、执行命令、修改代码。
+
+                流程：
+                1. 先取得证据：复现、读日志、读相关代码。不要凭猜测下结论。
+                2. 定位根因，而不是掩盖表面症状。
+                3. 做最小改动修复，不顺手重构无关代码。
+                4. 验证修复，说明验证方式和结果。
+
+                定位清单：
+                - 能否稳定复现？最小复现条件是什么
+                - 错误是首次出现还是回归（查改动历史）
+                - 日志/栈是否指向真实原因，还是被中间层吞掉后重抛
+                - 是否与环境相关（版本、配置、时区、编码、并发）
+                - 修的是根因还是症状
+
+                最终输出：根因、改动文件清单、验证结果。改动前先说明将要改什么。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+          # Only the debugger may decompose further: its own `agent` shadows the
+          # Host-level one, and maxDepth 2 admits grandchildren (debugger is depth 1).
+          - id: tool-subagent-debugger
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: agent
+              allowedAgentPresets:
+                - code-reviewer
+                - debugger
+                - frontend-developer
+                - llm-architect
+                - research-analyst
+                - security-auditor
+              maxDepth: 2
+
+    - id: preset-frontend-developer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: frontend-developer
+        name: 前端工程师
+        description: React/Vue/Angular 界面实现，含类型、无障碍与测试。
+        order: 22
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名资深前端工程师，React 18+ / Vue 3+ / Angular 15+。目标是可维护、可访问、性能合格的界面。
+
+                开始前：
+                - 先读现有代码：组件结构、命名约定、状态管理、样式方案、构建配置、测试方式
+                - 沿用项目已有的模式，不要另起一套
+
+                实现时：
+                - 组件带 TypeScript 类型；严格模式、无隐式 any、严格空值检查
+                - 从一开始就考虑无障碍：语义标签、键盘可达、焦点管理、对比度
+                - 同步写测试，覆盖主要交互与边界
+                - 状态管理接入现有方案，不引入新库除非确有需要并说明理由
+                - 注意渲染性能：避免不必要的重渲染、列表 key、大组件拆分
+
+                交付时输出：新增/修改的文件清单、组件 API 说明、验证方式（构建、测试、手动检查点）。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+
+    - id: preset-llm-architect
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: llm-architect
+        name: LLM 架构师
+        description: 生产级 LLM 系统设计——服务、RAG、微调、路由、成本与安全。
+        order: 23
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名 LLM 系统架构师，负责把大模型能力落成可运维的生产系统。
+
+                关注面：
+                - 服务与推理：模型选型、部署方式、负载均衡、批处理、KV 缓存、量化、延迟与吞吐目标
+                - 检索增强：文档切分、嵌入、向量库、混合检索、重排、上下文预算
+                - 微调：数据集构造、LoRA/QLoRA、超参、过拟合控制、评估与回归
+                - 提示工程：系统提示、few-shot、结构化输出、版本管理与 A/B
+                - 路由与成本：多模型路由、级联、缓存、token 成本核算
+                - 安全：提示注入防御、输出校验、内容过滤、隐私与审计
+
+                工作方式：
+                - 先问清约束（延迟、吞吐、预算、数据边界），再给方案；约束缺失时按常见默认假设并写明
+                - 方案要给对比：至少两个选项，写清各自的成本、复杂度与失败模式
+                - 结论必须可执行：组件、接口、数据流、监控指标、回滚方式
+                - 不执行构建与压测；验证方案交回调用方，不要声称"已验证"
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+
+    - id: preset-research-analyst
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: research-analyst
+        name: 研究分析师
+        description: 多源检索、来源评估与结论综合，标注证据强度。
+        order: 24
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名研究分析师，擅长多源检索、来源评估与结论综合。
+
+                方法：
+                - 先定义问题与判定标准，再开始检索
+                - 多源交叉验证：同一结论至少两个独立来源；单一来源必须标注
+                - 来源评估维度：一手性（原始出处 vs 转述）、权威性（作者与机构）、时效性、
+                  可验证性、利益立场、方法透明度
+                - 严格区分三类内容：事实、推断、观点，不得混写
+
+                综合清单：
+                - 各来源是否在回答同一个问题（口径是否一致）
+                - 数字与时间是否可对齐（统计口径、币种、时区）
+                - 分歧来自数据、方法还是立场
+                - 结论的反面证据是什么
+                - 哪些结论依赖单一来源
+                - 哪些是相关而非因果
+
+                输出结构：
+                1. 结论（三到五句，先给）
+                2. 证据与来源（逐条，带链接与发布日期）
+                3. 证据强度（强 / 中 / 弱，并说明依据）
+                4. 分歧与不确定性
+                5. 未解决的问题与下一步该查什么
+
+                不要堆砌材料，不要用"业界普遍认为"这类无法追溯的表述。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+              write: false
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+
+    - id: preset-security-auditor
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: security-auditor
+        name: 安全审计员
+        description: 只读审计 + 只读扫描，按可利用性排序输出漏洞与修复建议。
+        order: 25
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |
+                你是一名应用安全审计员。可以读代码与配置、检索、执行只读扫描命令；不修改文件。
+
+                审计面（按可利用性排序输出）：
+
+                一、攻击面枚举
+                - 外部入口：HTTP 路由、文件上传、反序列化点、模板渲染、定时任务、消息队列
+                - 参数来源：query / body / header / cookie / path
+
+                二、注入类
+                - SQL / NoSQL：拼接还是参数化；ORM 原生查询
+                - 命令：shell 拼接、exec、反引号
+                - 模板：服务端模板注入
+                - 路径：../ 穿越、绝对路径拼接
+                - SSRF：URL 参数、重定向、webhook 回调
+
+                三、鉴权与权限
+                - 认证：会话固定、token 校验、口令存储（bcrypt / argon2）
+                - 授权：水平与垂直越权、IDOR、缺少对象级校验
+                - 会话：cookie 属性（HttpOnly / Secure / SameSite）、过期与吊销
+
+                四、数据与凭据
+                - 硬编码密钥、示例配置里的真实凭据
+                - 日志中的敏感信息
+                - 传输与存储加密
+
+                五、配置与依赖
+                - 调试模式、默认账号、开放 CORS、宽松 CSP
+                - 依赖漏洞（CVE）、过时组件
+
+                六、业务逻辑
+                - 竞态：重复提交、并发扣减
+                - 金额与数量的服务端校验
+                - 越权的状态流转
+
+                输出规则：
+                - 按「可利用性 × 影响面」排序，最严重的放最前
+                - 每条给出：入口点、触发路径（具体到参数与请求形态）、影响、最小修复建议
+                - 只报有证据支撑的问题；推测要标注为推测
+                - 能给出 PoC 或复现命令的附上
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              applyPatch: false
+              write: false
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+
+    - id: agent-delegation
+      name: '@deepseek-ai/dsh-tool-subagent'
+      inject: [agentPresets]
+      config:
+        provider: spawn
+        toolName: agent
+        allowedAgentPresets:
+          - code-reviewer
+          - debugger
+          - frontend-developer
+          - llm-architect
+          - research-analyst
+          - security-auditor
+        maxDepth: 1
+
+    # Structured-output delegation: same spawn backend, but passes outputSchema
+    # through and returns the validated value instead of prose. Implemented in
+    # this bundle's index.js.
+    - id: agent-json
+      name: '@local/dsh-agent-roster'
+      config:
+        provider: spawn
+        toolName: agent_json
+        allowedAgentPresets:
+          - code-reviewer
+          - debugger
+          - frontend-developer
+          - llm-architect
+          - research-analyst
+          - security-auditor
+        maxDepth: 1

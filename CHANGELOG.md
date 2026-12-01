@@ -1,35 +1,21 @@
 # Changelog
 
-本项目的主要变更记录在此文件。版本号遵循语义化版本；每条版本号对应仓库里一个同名 tag 与 GitHub Release。
+本项目的主要变更记录在此文件。版本号遵循语义化版本；每个版本对应仓库里一个同名 tag 与 GitHub Release。
 
-## 0.2.1 — 2026-12-01
+## 1.2.0 — 2026-12-01
 
-对外发布整理，功能与 0.2.0 相同。
-
-### Added
-
-- 新增本文件 `CHANGELOG.md`，并加入 `files` 白名单，随 tgz 一起分发。
-- README 新增「方式 C：直接用 Release 里的 tgz」和「升级到新版本」，不 clone 也能装。
-- `package.json` 补 `author`、`bugs` 两个发布字段。
-
-### Changed
-
-- README 安装说明里的 tgz 文件名改为版本无关写法，不再写死 `0.2.0`。
-
-## 0.2.0 — 2026-11-18
-
-首个发布版本。
+首次在 GitHub 发布（仓库 `dsh-windows-agents`）。
 
 ### Added
 
-- 设置分区「个性化 / *Personalization*」：等宽字体编辑器（最小高度 320 px，可拖高）、字节预算 `当前字节 / 65536`、**保存** / **清空** 两个动作。
-- 原子保存：先写临时文件再 rename，`$DSH_HOME` 不存在时自动创建。
-- 清空即删除 `$DSH_HOME/AGENTS.md`，其它文件不动。
-- Host 启动时以文件为准：文件内容与表单不一致时导入文件，手改内容不被旧值覆盖。
-- `content` 为 volatile 字段，保存时原地更新运行中的插件，不重启。
-- 中英双语词条（`locale/en.json`、`locale/zh.json`），插件卡片标题与描述随界面语言切换。
-- 配置项 `file`：可改为维护任意绝对路径，留空表示 `$DSH_HOME/AGENTS.md`。
+- 六个具名子代理角色（agent preset）：`code-reviewer`、`debugger`、`frontend-developer`、`llm-architect`、`research-analyst`、`security-auditor`，各自带 persona 前缀与独立工具集。
+- Host 级委派工具 `agent`（`@deepseek-ai/dsh-tool-subagent`）：`agent_preset` 收窄为 6 个 id 的枚举，`maxDepth: 1`。
+- 调试工程师专属的 `agent` 行（`maxDepth: 2`），允许它再拆一层任务。
+- 结构化委派工具 `agent_json`（本 bundle `index.js` 实现）：透传 `outputSchema`，返回校验过的 `data` 而不是散文。
+- 中英双语卡片词条（`locale/en.json`、`locale/zh.json`）。
+- `LICENSE` 保留 [VoltAgent/awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents) 的 MIT 归属。
 
 ### Notes
 
-- 仓库初始提交即 0.2.0，没有 0.1.x 的历史版本。
+- 本仓库 `v0.2.0` / `v0.2.1` 两个 tag 属于**另一个插件**（「个性化」用户全局 `AGENTS.md` 编辑器）。它曾经是这个仓库的内容，源码仍保存在那两个 tag 与对应 Release 中，但已不在 `main` 上。
+- 本 bundle 无运行时依赖，安装不需要 `node_modules`，也不发 npm（`private: true`），分发走 GitHub Release 的 tgz。

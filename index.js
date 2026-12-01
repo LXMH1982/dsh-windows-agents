@@ -1,128 +1,177 @@
 /**
- * Global AGENTS.md editor — Host half.
+ * `agent_json` — structured-output delegation.
  *
- * The harness already injects instructions: `@deepseek-ai/dsh-agent-instructions`
- * reads `$DSH_HOME/AGENTS.md`, then `<agentsHome>/AGENTS.md`, then the project
- * chain. This plugin adds nothing to the prompt; it gives that user-global file
- * an editor. The settings form owns the text (a volatile Config field, so a save
- * updates this plugin in place), and this half keeps the file in step with it:
+ * The official `@deepseek-ai/dsh-tool-subagent` returns prose. This wrapper
+ * starts the same in-process spawn activation but passes an `outputSchema`
+ * through to `startActivation`, waits for the child to settle, and returns the
+ * validated `structured` value so the caller can consume data instead of text.
  *
- * - at activation the file wins: its bytes are imported into the form, so a
- *   hand-edited AGENTS.md is never overwritten by a stale form value;
- * - after a form save the text is written back atomically, and an empty text
- *   removes the file, which is the state the loader reads as "no global chain".
+ * Every row lives in cordis.patch.yml; this module only contributes the tool.
  */
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-import z from '@deepseek-ai/schemastery'
 
-/** Editable body plus the resolved location; only `content` reaches the form. */
-export const Config = z.object({
-  content: z.string().default('').volatile(),
-  file: z.string().default(''),
-})
+export const name = 'agent-json'
 
-/**
- * Resolve the user-global instruction file.
- * @param configured - `file` from the row config; empty keeps the harness home.
- * @returns the absolute path of the file this plugin maintains.
- */
-function resolveFile(configured) {
-  if (configured !== '') return configured
-  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  return join(home, 'AGENTS.md')
-}
+export const inject = ['tools', 'subagents']
 
-/**
- * Keep `$DSH_HOME/AGENTS.md` in step with the settings form.
- * @param ctx - this plugin's context.
- * @param config - resolved row config; `content` is a volatile reference.
- */
-export function apply(ctx, config) {
-  const file = resolveFile(config.file)
-  /** Last text this plugin wrote, so a no-op save does not rewrite the file. */
-  let written
-  /** Set while the activation import runs, so its own change is not written back. */
-  let importing = false
+/** Supported keywords of DSH's JSON Schema subset, for the model-facing hint. */
+const SUPPORTED_KEYWORDS = 'type, oneOf, properties, required, additionalProperties, items, enum, const'
 
-  /**
-   * @returns the file's bytes, or undefined when it does not exist.
-   */
-  async function readText() {
-    try {
-      return await readFile(file, 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') return undefined
-      throw error
+/** Apply: register `agent_json` when a calling agent and spawn provider exist. */
+export function apply(ctx, config = {}) {
+  const provider = config.provider ?? 'spawn'
+
+  if (config.allowedAgentPresets !== undefined) {
+    if (!Array.isArray(config.allowedAgentPresets) || config.allowedAgentPresets.length === 0) {
+      throw new Error('agent-json: allowedAgentPresets must be a non-empty array of preset ids')
+    }
+    const unique = new Set(config.allowedAgentPresets)
+    if (unique.size !== config.allowedAgentPresets.length) {
+      throw new Error('agent-json: allowedAgentPresets contains duplicate ids')
+    }
+  }
+  const allowlist = config.allowedAgentPresets
+
+  const presetParameter = allowlist === undefined
+    ? {}
+    : {
+        agent_preset: {
+          type: 'string',
+          enum: allowlist,
+          description: 'Role preset for the child. Omit to inherit the parent preset.',
+        },
+      }
+
+  /** Fail with a message the model can act on, before touching the subagent service. */
+  function assertUsable(args) {
+    if (typeof args.description !== 'string' || args.description.trim() === '') {
+      throw new Error('agent_json requires a non-empty `description`')
+    }
+    if (typeof args.prompt !== 'string' || args.prompt.trim() === '') {
+      throw new Error('agent_json requires a non-empty `prompt`')
+    }
+    if (args.output_schema === null || typeof args.output_schema !== 'object' || Array.isArray(args.output_schema)) {
+      throw new Error('agent_json requires `output_schema` to be a JSON Schema object')
+    }
+    if (args.output_schema.type !== 'object') {
+      throw new Error('agent_json requires an object-rooted `output_schema` (its top-level "type" must be "object")')
+    }
+    if (args.agent_preset !== undefined) {
+      if (allowlist === undefined) {
+        throw new Error('agent_preset selection is disabled for agent_json; omit the parameter')
+      }
+      if (!allowlist.includes(args.agent_preset)) {
+        throw new Error(`agent_preset must be one of: ${allowlist.join(', ')}`)
+      }
     }
   }
 
-  /**
-   * Replace the file with `text`, or remove it when `text` is empty.
-   * @param text - the complete desired body.
-   */
-  async function writeText(text) {
-    if (written === text) return
-    try {
-      if (text === '') {
-        await unlink(file)
-      } else {
-        await mkdir(dirname(file), { recursive: true })
-        const temporary = `${file}.${process.pid}.tmp`
-        await writeFile(temporary, text, 'utf8')
-        await rename(temporary, file)
-      }
-      written = text
-    } catch (error) {
-      if (text === '' && error?.code === 'ENOENT') {
-        written = text
-        return
-      }
-      throw error
-    }
-  }
+  const definition = {
+    name: config.toolName ?? 'agent_json',
+    description:
+      'Delegate one self-contained task to a subagent and return a STRUCTURED result instead of prose. '
+      + 'You supply `output_schema` (an object-rooted JSON Schema); the child must produce a value that '
+      + 'validates against it, and you receive that value as `data`. Use this when you need to consume the '
+      + 'answer programmatically — lists of findings, verdicts, extracted fields — rather than read a report. '
+      + 'The call blocks until the child finishes, and several agent_json calls in one message run in parallel. '
+      + 'A child that ends without valid structured output fails the call. '
+      + `Supported schema keywords: ${SUPPORTED_KEYWORDS}. `
+      + 'Only the root agent can call this tool: a subagent that already sits at the delegation depth limit sees it but cannot use it.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['description', 'prompt', 'output_schema'],
+      properties: {
+        description: {
+          type: 'string',
+          description: "A short (3-5 word) description of the delegated task, for display. Use the user's language.",
+        },
+        prompt: {
+          type: 'string',
+          description: 'The complete, self-contained task for the subagent. It does not share your conversation context.',
+        },
+        output_schema: {
+          type: 'object',
+          additionalProperties: true,
+          description:
+            'Object-rooted JSON Schema the child result must satisfy, for example '
+            + '{"type":"object","additionalProperties":false,"required":["findings"],'
+            + '"properties":{"findings":{"type":"array","items":{"type":"string"}}}}. '
+            + `Only these keywords are supported: ${SUPPORTED_KEYWORDS}. Keep it small and closed.`,
+        },
+        ...presetParameter,
+        cwd: {
+          type: 'string',
+          description: 'Initial child working directory. Relative paths use your current directory; omitted inherits it.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'stopReason', 'data'],
+        properties: {
+          name: { type: 'string' },
+          stopReason: { type: 'string' },
+          data: { type: 'object', additionalProperties: true },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value.data, null, 2) }],
+    },
+    // Each call waits for its own child; independent calls must not serialize.
+    isConcurrencySafe: () => true,
+    async execute(args, exec) {
+      const parent = exec.agent
+      if (parent === undefined) throw new Error('agent_json requires a calling agent')
+      assertUsable(args)
+      exec.signal.throwIfAborted()
 
-  // The file is authoritative at activation: copy it into the form when the two
-  // disagree, so external edits survive and the next save starts from them.
-  ctx.effect(() => {
-    let live = true
-    void (async () => {
-      const disk = await readText()
-      if (!live || disk === undefined) return
-      if (disk === (config.content.get() ?? '')) return
-      const editor = ctx.get('configEditor')
-      const entry = ctx.fiber.entry
-      if (editor === undefined || entry === undefined) return
-      importing = true
+      const maxDepth = ctx.subagents.resolveMaxDepth(config.maxDepth)
+
+      const activation = await ctx.subagents.startActivation({
+        provider,
+        label: args.description,
+        prompt: [{ type: 'text', text: args.prompt }],
+        parent,
+        signal: exec.signal,
+        delivery: 'caller',
+        outputSchema: args.output_schema,
+        ...args.cwd === undefined ? {} : { cwd: args.cwd },
+        ...args.agent_preset === undefined ? {} : { agentPreset: args.agent_preset },
+        ...maxDepth === undefined ? {} : { maxDepth },
+      })
+
+      // `exec.signal` only covers startup; stop the child when the caller is cancelled.
+      const onAbort = () => { void activation.dispose().catch(() => {}) }
+      exec.signal.addEventListener('abort', onAbort, { once: true })
+
+      let result
       try {
-        await editor.edit(entry, current => ({ ...current, content: disk }))
-        written = disk
+        result = await activation.result
       } finally {
-        importing = false
+        exec.signal.removeEventListener('abort', onAbort)
       }
-    })().catch((error) => {
-      ctx.logger.warn('global-agents: importing %s failed', file)
-      ctx.logger.warn(error)
-    })
-    return () => {
-      live = false
-    }
-  }, 'global-agents: import existing AGENTS.md')
 
-  // A form save (volatile write) reaches this event without restarting the plugin.
-  ctx.on('loader/volatile-update', () => {
-    if (importing) return
-    void writeText(config.content.get() ?? '').catch((error) => {
-      ctx.logger.warn('global-agents: writing %s failed', file)
-      ctx.logger.warn(error)
-    })
-  })
+      exec.signal.throwIfAborted()
 
-  // Mark the page as custom so a schema-generated form never competes with it.
-  // `owner` must be this plugin instance's fiber, not the inject child's.
-  const owner = ctx.fiber
-  ctx.inject(['settings'], (child) => {
-    child.effect(() => child.settings.configure({ auto: false }, owner), 'global-agents: page policy')
-  })
+      if (result.stopReason !== 'completed') {
+        const detail = result.diagnostic === undefined || result.diagnostic === ''
+          ? result.stopReason === 'error'
+            ? ' — the child ended without submitting a value for output_schema; it must return the object it was asked for'
+            : ''
+          : `: ${result.diagnostic}`
+        throw new Error(`subagent ${activation.name} ended with "${result.stopReason}"${detail}`)
+      }
+      if (result.structured === undefined) {
+        throw new Error(
+          `subagent ${activation.name} completed without producing a value for output_schema; `
+          + 're-run it and ask for the object explicitly',
+        )
+      }
+
+      return { name: activation.name, stopReason: result.stopReason, data: result.structured }
+    },
+  }
+
+  ctx.effect(() => ctx.tools.register(definition))
 }

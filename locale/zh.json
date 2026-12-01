@@ -1,7 +1,6 @@
 {
   "meta": {
-    "title": "个性化",
-    "description": "编辑用户全局 AGENTS.md：每个会话都会在项目指令之前加载它。",
-    "detail": "docs/DETAIL.md"
+    "title": "子代理角色组",
+    "description": "六个具名子代理角色：代码审查者、调试工程师、前端工程师、LLM 架构师、研究分析师、安全审计员。另提供受白名单约束的委派工具 agent——调用时用 agent_preset 指定角色。依赖 agent 预设注册表与进程内 spawn 后端。"
   }
 }
