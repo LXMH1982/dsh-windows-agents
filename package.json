@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-agent-roster",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
   "description": "六个具名子代理角色（代码审查者、调试工程师、前端工程师、LLM 架构师、研究分析师、安全审计员）+ 白名单委派工具 agent 与结构化委派工具 agent_json。需要 agent 预设注册表与进程内 spawn 后端。Personas adapted from VoltAgent/awesome-claude-code-subagents (MIT).",

@@ -158,7 +158,7 @@ CHANGELOG.md        版本变更记录
 |---|---|---|
 | [1.2.0](https://github.com/LXMH1982/dsh-windows-agents/releases/tag/v1.2.0) | 2026-12-01 | 首次在 GitHub 发布：6 个角色 + `agent` / `agent_json` |
 
-> 本仓库 `v0.2.0` / `v0.2.1` 两个 tag 属于**另一个插件**（「个性化」用户全局 AGENTS.md 编辑器），源码仍可在对应 Release 里下载。它曾经放在这个仓库里，现已迁出 main。
+> 本仓库此前放过另一个插件（「个性化」用户全局 `AGENTS.md` 编辑器）。它的 `v0.2.0` / `v0.2.1` 两个 tag 与 Release 已经迁到独立仓库 [dsh-personalization](https://github.com/LXMH1982/dsh-personalization)，本仓库里不再保留。
 
 ## License
 

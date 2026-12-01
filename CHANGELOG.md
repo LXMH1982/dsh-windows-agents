@@ -2,6 +2,14 @@
 
 本项目的主要变更记录在此文件。版本号遵循语义化版本；每个版本对应仓库里一个同名 tag 与 GitHub Release。
 
+## 1.2.1 — 2026-12-01
+
+文档更正，功能与 1.2.0 相同。
+
+### Changed
+
+- README 与 CHANGELOG 的历史说明改为：`v0.2.x`（个性化插件）的 tag 与 Release 已迁到 `dsh-personalization`，本仓库不再保留。
+
 ## 1.2.0 — 2026-12-01
 
 首次在 GitHub 发布（仓库 `dsh-windows-agents`）。
@@ -17,5 +25,5 @@
 
 ### Notes
 
-- 本仓库 `v0.2.0` / `v0.2.1` 两个 tag 属于**另一个插件**（「个性化」用户全局 `AGENTS.md` 编辑器）。它曾经是这个仓库的内容，源码仍保存在那两个 tag 与对应 Release 中，但已不在 `main` 上。
+- 本仓库此前放过另一个插件（「个性化」用户全局 `AGENTS.md` 编辑器）。它的 `v0.2.0` / `v0.2.1` 两个 tag 与 Release 已迁到独立仓库 [`dsh-personalization`](https://github.com/LXMH1982/dsh-personalization)，本仓库不再保留。
 - 本 bundle 无运行时依赖，安装不需要 `node_modules`，也不发 npm（`private: true`），分发走 GitHub Release 的 tgz。
